@@ -50,7 +50,9 @@ class Loop {
   int epfd_ = -1;
   int wakefd_ = -1;
   bool running_ = false;
-  std::unordered_map<int, FdCallback> fds_;
+  std::unordered_map<uint64_t, FdCallback> fds_;
+  std::unordered_map<int, uint64_t> fd_ids_;
+  uint64_t next_fd_id_ = 1;
   std::map<uint64_t, Timer> timers_;
   uint64_t next_timer_id_ = 1;
   std::mutex post_mu_;

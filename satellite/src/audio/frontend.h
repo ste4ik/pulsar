@@ -59,6 +59,7 @@ class AudioFrontend {
   std::unique_ptr<Engine> eng_;
   std::thread thr_;
   std::atomic<bool> running_{false};
+  std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(false);
   std::mutex stop_mu_;  // with stop_cv_: wakes the capture thread's retry sleep on stop()
   std::condition_variable stop_cv_;
   std::atomic<bool> detect_{true};

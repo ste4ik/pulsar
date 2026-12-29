@@ -254,6 +254,7 @@ struct Input::Impl {
         // zone is touched. If the sequence started with a volume key, hold the SHORT press back
         // until its window closes; trigger_swipe() cancels it.
         if (model.swipe_keys && last_volume_ms && now - last_volume_ms <= kSwipeWindowMs) {
+          if (action_defer_timer) loop.cancel_timer(action_defer_timer);
           action_defer_timer = loop.add_timer(last_volume_ms + kSwipeWindowMs - now, [this] {
             action_defer_timer = 0;
             if (!swipe_active) emit(Button::ACTION, Press::SHORT);
@@ -295,7 +296,7 @@ struct Input::Impl {
         }, kRepeatMs);
         emit(b, Press::SHORT);
       });
-    } else {
+    } else if (value == 0) {
       if (model.swipe_keys) {
         down_mask &= ~zone_bit(code);
         if (!down_mask) swipe_active = false;
@@ -384,9 +385,9 @@ struct Input::Impl {
     input_event ev[16];
     for (;;) {
       ssize_t n = read(fd, ev, sizeof ev);
-      if (n < 0) {
-        if (errno == EAGAIN || errno == EINTR) return;
-        LOGE("input: read: %s", strerror(errno));
+      if (n <= 0) {
+        if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
+        LOGE("input: read: %s", n == 0 ? "eof" : strerror(errno));
         if (fd == keys_fd) {
           release_all();
           close_dev(keys_fd);
@@ -395,7 +396,6 @@ struct Input::Impl {
         }
         return;  // retry_timer reopens it
       }
-      if (n == 0) return;
       for (size_t i = 0; i < size_t(n) / sizeof(input_event); i++) {
         const auto &e = ev[i];
         bool is_keys = fd == keys_fd;

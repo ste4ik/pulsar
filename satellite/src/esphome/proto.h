@@ -105,7 +105,9 @@ struct Field {
     memcpy(&f, &u, 4);
     return f;
   }
-  std::string str() const { return std::string(reinterpret_cast<const char *>(data), len); }
+  std::string str() const {
+    return (data && len) ? std::string(reinterpret_cast<const char *>(data), len) : std::string();
+  }
 };
 
 class Reader {

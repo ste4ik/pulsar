@@ -715,6 +715,7 @@ struct ApiServer::Impl {
     auto *p = reinterpret_cast<uint8_t *>(c->rbuf.data());
     const size_t size = c->rbuf.size();
     size_t pos = 0;
+    std::weak_ptr<bool> token = alive;
     while (!c->closed && !c->close_after_flush && pos < size) {
       if (c->proto == Client::Proto::UNKNOWN) {
         if (p[pos] == 0x01) {
@@ -731,6 +732,7 @@ struct ApiServer::Impl {
       }
       size_t used = c->proto == Client::Proto::NOISE ? noise_frame(c, p + pos, size - pos)
                                                       : plain_frame(c, p + pos, size - pos);
+      if (token.expired()) return;  // hooks.on_restart() destroyed ApiServer
       if (!used) break;  // incomplete, or the client was closed/rejected
       pos += used;
     }
@@ -1873,7 +1875,11 @@ void ApiServer::voice_send_audio(const int16_t *pcm, size_t samples) {
 
 void ApiServer::voice_announce_finished(bool success) {
   auto vc = impl_->voice_client();
-  if (!vc) return;
+  if (!vc) {
+    LOGW("api: voice_announce_finished without a subscribed client");
+    return;
+  }
+  LOGI("api: sending VA_ANNOUNCE_FINISHED (success=%d) to %s", success ? 1 : 0, vc->peer.c_str());
   pb::Writer w;
   w.boolean(1, success);
   impl_->send_msg(vc, VA_ANNOUNCE_FINISHED, w);

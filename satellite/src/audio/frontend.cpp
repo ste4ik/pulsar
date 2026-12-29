@@ -133,18 +133,20 @@ struct AudioFrontend::Engine {
     vqe_errfree(err);
     return false;
   }
-  bool sp_check(P err, const char *what) {
+  bool sp_check(P &err, const char *what) {
     if (!err) return true;
     LOGE("%s: %s", what, sp_errmsg(err));
     sp_errfree(err);
+    err = nullptr;
     return false;
   }
 
   bool init_vqe(const std::string &preset) {
-    if (!vqe_check(cfg_create(preset.c_str(), &cfg), "VQE config")) return false;
+    P e = nullptr;
+    if (!vqe_check((e = cfg_create(preset.c_str(), &cfg)), "VQE config")) return false;
     chunk = cfg_chunk(cfg);
     frame = cfg_frame(cfg);
-    if (!vqe_check(vqe_create(cfg, kVqeModels, 0, nullptr, &vqe), "VQE create")) return false;
+    if (!vqe_check((e = vqe_create(cfg, kVqeModels, 0, nullptr, &vqe)), "VQE create")) return false;
     LOGI("VQE '%s': %d input frames -> %d output samples per chunk", preset.c_str(), chunk, frame);
     return true;
   }
@@ -170,7 +172,7 @@ struct AudioFrontend::Engine {
     for (int t = 0; t < 6; t++) {
       long n = sp_conf_chans(conf, t, &e);
       if (!sp_check(e, "spotter_conf_get_required_channel_count")) n = 0;
-      for (long i = 0; i < n && n < 8; i++) {
+      for (long i = 0; i < n && types.size() < 8; i++) {
         types.push_back(t);
         s.vqe.push_back(t == 0 ? main_vqe : kSpotterToVqe[t]);
       }
@@ -199,7 +201,8 @@ struct AudioFrontend::Engine {
     size_t n = frame;
     for (size_t k = 0; k < nch; k++) {
       size_t len = 0;
-      if (!vqe_check(vqe_out(vqe, s.vqe[k], 0, &src[k], &len), "VQE output")) return hits;
+      P verr = vqe_out(vqe, s.vqe[k], 0, &src[k], &len);
+      if (!vqe_check(verr, "VQE output")) return hits;
       n = std::min(n, len);
     }
     s.buf.resize(n * nch);
@@ -247,6 +250,7 @@ bool AudioFrontend::start(const std::string &model_dir, const std::string &comma
   }
   if (!command_model_dir.empty() && !eng_->init_spotter(eng_->cmd, command_model_dir, VQE_OMNI))
     LOGW("command spotter unavailable; voice commands without the wake word are disabled");
+  *alive_ = true;
   running_ = true;
   thr_ = std::thread([this] { run(); });
   return true;
@@ -257,6 +261,7 @@ void AudioFrontend::stop() {
     std::lock_guard<std::mutex> lk(stop_mu_);
     running_ = false;
   }
+  *alive_ = false;
   stop_cv_.notify_all();
   if (thr_.joinable()) thr_.join();
   eng_.reset();
@@ -399,24 +404,26 @@ void AudioFrontend::run() {
     {
       const float *d = nullptr;
       size_t n = 0;
-      if (e.vqe_check(e.vqe_out(e.vqe, VQE_OMNI, 0, &d, &n), "VQE output") && n) {
+      P verr = e.vqe_out(e.vqe, VQE_OMNI, 0, &d, &n);
+      if (e.vqe_check(verr, "VQE output") && n) {
         double sq = 0;
         for (size_t i = 0; i < n; i++) sq += (double)d[i] * d[i];
         level_hist[level_pos++ % kLevelChunks] = (float)(sq / n);
       }
     }
 
-    if (stream_.load() && audio_cb_) {
+    if (stream_.load()) {
       const float *d = nullptr;
       size_t n = 0;
-      if (e.vqe_check(e.vqe_out(e.vqe, VQE_OMNI_WITH_GAIN, 0, &d, &n), "VQE output") && n) {
+      P verr = e.vqe_out(e.vqe, VQE_OMNI_WITH_GAIN, 0, &d, &n);
+      if (e.vqe_check(verr, "VQE output") && n) {
         auto chunk = std::make_shared<std::vector<int16_t>>(n);
         for (size_t i = 0; i < n; i++) {
           float v = d[i] * 32768.f;
           (*chunk)[i] = (int16_t)(v > 32767.f ? 32767 : v < -32768.f ? -32768 : std::lrint(v));
         }
-        loop_.post([this, chunk] {
-          if (audio_cb_) audio_cb_(chunk->data(), chunk->size());
+        loop_.post([this, alive = alive_, chunk] {
+          if (alive->load() && audio_cb_) audio_cb_(chunk->data(), chunk->size());
         });
       }
     }
@@ -426,15 +433,15 @@ void AudioFrontend::run() {
       if (!phrases.empty()) {
         float level = wake_level_db(level_hist);
         for (auto &phrase : phrases)
-          loop_.post([this, phrase, level] {
-            if (wake_cb_) wake_cb_(phrase, level);
+          loop_.post([this, alive = alive_, phrase, level] {
+            if (alive->load() && wake_cb_) wake_cb_(phrase, level);
           });
       }
     }
     if (commands_.load()) {
       for (auto &phrase : e.feed(e.cmd))
-        loop_.post([this, phrase] {
-          if (command_cb_) command_cb_(phrase);
+        loop_.post([this, alive = alive_, phrase] {
+          if (alive->load() && command_cb_) command_cb_(phrase);
         });
     }
   }

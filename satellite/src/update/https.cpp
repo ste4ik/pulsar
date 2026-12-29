@@ -254,12 +254,19 @@ std::string read_body(Conn &c, long long length, bool chunked, size_t max_bytes,
   if (chunked) {
     for (;;) {
       size_t eol;
-      while ((eol = c.buf_.find("\r\n")) == std::string::npos)
+      while ((eol = c.buf_.find("\r\n")) == std::string::npos) {
+        if (c.buf_.size() > 64) return "invalid chunk header";
         if (!more()) return err;
-      size_t n = strtoul(c.buf_.c_str(), nullptr, 16);
+      }
+      char *end = nullptr;
+      errno = 0;
+      unsigned long val = strtoul(c.buf_.c_str(), &end, 16);
+      if (errno == ERANGE || end == c.buf_.c_str() || (*end != '\r' && *end != ';' && *end != ' '))
+        return "invalid chunk size";
+      size_t n = size_t(val);
       c.buf_.erase(0, eol + 2);
       if (n == 0) return "";
-      if (out.size() + n > max_bytes) return "response too large";
+      if (n > max_bytes - out.size() || n > SIZE_MAX - 2) return "response too large";
       while (c.buf_.size() < n + 2)
         if (!more()) return err;
       out.append(c.buf_, 0, n);

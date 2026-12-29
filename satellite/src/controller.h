@@ -103,6 +103,7 @@ class Controller : public ApiHooks {
   void ring_timer();
   void resume_ring();
   void show_timers();
+  std::string timer_ring_sound() const;
   void update_ui();
   void update_detection();
   void update_duck();
@@ -181,6 +182,7 @@ class Controller : public ApiHooks {
   uint64_t announce_seq_ = 0;
   // timers
   bool timer_ringing_ = false;
+  std::string ringing_timer_id_;
   bool ring_yielded_ = false;  // the ring gave the ANNOUNCE channel to speech; resume_ring() continues it
   uint64_t timer_ring_tick_ = 0;
   int64_t timer_ring_started_ms_ = 0;

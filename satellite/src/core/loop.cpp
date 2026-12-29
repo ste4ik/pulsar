@@ -35,23 +35,34 @@ int64_t Loop::now_ms() {
 }
 
 void Loop::add_fd(int fd, uint32_t events, FdCallback cb) {
+  if (auto it = fd_ids_.find(fd); it != fd_ids_.end()) {
+    fds_.erase(it->second);
+    fd_ids_.erase(it);
+  }
+  uint64_t id = next_fd_id_++;
   epoll_event ev{};
   ev.events = events;
-  ev.data.fd = fd;
-  fds_[fd] = std::move(cb);
+  ev.data.u64 = id;
+  fds_[id] = std::move(cb);
+  fd_ids_[fd] = id;
   if (epoll_ctl(epfd_, EPOLL_CTL_ADD, fd, &ev) != 0) LOGE("epoll add fd=%d: %s", fd, strerror(errno));
 }
 
 void Loop::mod_fd(int fd, uint32_t events) {
+  auto it = fd_ids_.find(fd);
+  if (it == fd_ids_.end()) return;
   epoll_event ev{};
   ev.events = events;
-  ev.data.fd = fd;
+  ev.data.u64 = it->second;
   epoll_ctl(epfd_, EPOLL_CTL_MOD, fd, &ev);
 }
 
 void Loop::del_fd(int fd) {
   epoll_ctl(epfd_, EPOLL_CTL_DEL, fd, nullptr);
-  fds_.erase(fd);
+  if (auto it = fd_ids_.find(fd); it != fd_ids_.end()) {
+    fds_.erase(it->second);
+    fd_ids_.erase(it);
+  }
 }
 
 uint64_t Loop::add_timer(int64_t delay_ms, Task cb, int64_t repeat_ms) {
@@ -115,7 +126,7 @@ void Loop::run() {
       break;
     }
     for (int i = 0; i < n; i++) {
-      auto it = fds_.find(evs[i].data.fd);
+      auto it = fds_.find(evs[i].data.u64);
       if (it == fds_.end()) continue;
       FdCallback cb = it->second;  // copy: callback may del_fd itself
       cb(evs[i].events);

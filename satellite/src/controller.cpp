@@ -466,7 +466,12 @@ void Controller::on_wake(const std::string &phrase, float level_db) {
 void Controller::answer_wake(const std::string &phrase, std::vector<int16_t> preroll) {
   if (timer_ringing_) return stop_timer_ring();
   if (phase_ == Phase::LISTENING || phase_ == Phase::PROCESSING) return;
-  if (phase_ == Phase::SPEAKING || announcing_) interrupt_speech();  // barge-in: cut the answer short
+  if (phase_ == Phase::SPEAKING) {  // barge-in: cut the answer short
+    interrupt_speech();
+    finish_interaction();
+  } else if (announcing_) {
+    interrupt_speech();
+  }
   start_pipeline(phrase, true, std::move(preroll));
 }
 
@@ -634,6 +639,10 @@ void Controller::play_tts() {
 
 // A cut-short or failed answer does not reopen the microphone, nor does a ringing timer.
 void Controller::tts_finished(bool ok) {
+  // HA's esphome assist_satellite stays in RESPONDING until VoiceAssistantAnnounceFinished arrives.
+  LOGI("tts finished (ok=%d)", ok ? 1 : 0);
+  api_->voice_announce_finished(ok);
+  phase_ = Phase::IDLE;
   if (ok && continue_conversation_ && !timer_ringing_ && !st_.mic_muted && !hw_mic_muted_) {
     continue_conversation_ = false;
     start_pipeline("", false);
@@ -643,6 +652,7 @@ void Controller::tts_finished(bool ok) {
 }
 
 void Controller::finish_interaction() {
+  if (phase_ == Phase::SPEAKING) api_->voice_announce_finished(false);
   // The dialog may end before its run does (answer cut short, cancel, timeout): stop the run so
   // HA does not go on generating; whatever it still sends is dropped while idle.
   if ((run_active_ || awaiting_run_start_) && !stop_sent_) {
@@ -755,6 +765,14 @@ void Controller::end_announce() {
 
 // ---------------- timers ----------------
 
+std::string Controller::timer_ring_sound() const {
+  size_t slash = state_path_.rfind('/');
+  std::string dir = slash == std::string::npos ? "." : slash == 0 ? "/" : state_path_.substr(0, slash);
+  std::string custom = dir + "/sounds/timer.opus";
+  if (access(custom.c_str(), R_OK) == 0) return custom;
+  return kSounds + model_.timer_sound;
+}
+
 void Controller::on_timer_event(const TimerInfo &t) {
   LOGI("timer %u '%s' (%s) left=%u active=%d", (unsigned)t.event, t.name.c_str(), t.id.c_str(), t.seconds_left,
        t.is_active);
@@ -765,13 +783,16 @@ void Controller::on_timer_event(const TimerInfo &t) {
       break;
     case TimerEvent::CANCELLED:
       timers_.erase(t.id);
+      if (timer_ringing_ && t.id == ringing_timer_id_) stop_timer_ring();
       break;
     case TimerEvent::FINISHED:
       timers_.erase(t.id);
       if (!timer_ringing_) {
         timer_ringing_ = true;
+        ringing_timer_id_ = t.id;
         timer_ring_started_ms_ = Loop::now_ms();
         update_duck();
+        update_commands();
         update_ui();
         ring_timer();
       }
@@ -827,7 +848,7 @@ void Controller::ring_timer() {
     ring_yielded_ = true;
     return;
   }
-  player_.play(Channel::ANNOUNCE, {kSounds + model_.timer_sound}, [this](bool) {
+  player_.play(Channel::ANNOUNCE, {timer_ring_sound()}, [this](bool) {
     if (timer_ringing_ && !timer_ring_tick_) timer_ring_tick_ = loop_.add_timer(300, [this] { ring_timer(); });
   });
 }
@@ -840,10 +861,12 @@ void Controller::resume_ring() {
 
 void Controller::stop_timer_ring() {
   timer_ringing_ = false;
+  ringing_timer_id_.clear();
   ring_yielded_ = false;
   if (timer_ring_tick_) loop_.cancel_timer(timer_ring_tick_);
   timer_ring_tick_ = 0;
   interrupt_speech();  // the ring, or the speech it yielded to
+  update_commands();
   update_duck();
   update_ui();
 }

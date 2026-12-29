@@ -233,7 +233,7 @@ const char *state_name(PlayState s) {
 
 }  // namespace
 
-struct Player::Impl {
+struct Player::Impl : std::enable_shared_from_this<Player::Impl> {
   struct Chan {
     Impl *impl = nullptr;
     Channel id = Channel::MUSIC;
@@ -293,11 +293,14 @@ struct Player::Impl {
     if (prev == s) return;
     LOGD("player: ch%d %s -> %s", int(c.id), state_name(prev), state_name(s));
     Channel ch = c.id;
-    loop.post([this, ch, s] {
+    std::weak_ptr<Impl> self = weak_from_this();
+    loop.post([self, ch, s] {
+      auto p = self.lock();
+      if (!p) return;
       StateCb cb;
       {
-        std::lock_guard<std::mutex> lk(cb_mu);
-        cb = state_cb;
+        std::lock_guard<std::mutex> lk(p->cb_mu);
+        cb = p->state_cb;
       }
       if (cb) cb(ch, s);
     });
@@ -322,11 +325,14 @@ struct Player::Impl {
   // Delivers the result of list gen unless a later play()/stop() superseded it meanwhile (that
   // call already delivered false).
   void complete(Channel ch, uint64_t gen, bool ok_) {
-    loop.post([this, ch, gen, ok_] {
+    std::weak_ptr<Impl> self = weak_from_this();
+    loop.post([self, ch, gen, ok_] {
+      auto p = self.lock();
+      if (!p) return;
       DoneCb cb;
       {
-        std::lock_guard<std::mutex> lk(done_mu);
-        auto &c = chans[int(ch)];
+        std::lock_guard<std::mutex> lk(p->done_mu);
+        auto &c = p->chans[int(ch)];
         if (c.gen != gen) return;
         cb = std::move(c.done);
         c.done = nullptr;
@@ -540,7 +546,7 @@ struct Player::Impl {
   }
 };
 
-Player::Player(Loop &loop) : impl_(new Impl(loop)) {}
+Player::Player(Loop &loop) : impl_(std::make_shared<Impl>(loop)) {}
 
 Player::~Player() {
   if (impl_->ok) {

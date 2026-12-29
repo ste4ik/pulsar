@@ -49,7 +49,7 @@ class Player {
 
  private:
   struct Impl;
-  std::unique_ptr<Impl> impl_;
+  std::shared_ptr<Impl> impl_;
 };
 
 // Master output volume via ALSA control "Master Playback Volume" (softvol of the playback PCM),
