@@ -1,4 +1,8 @@
-# pulsar — Яндекс Станция Мини 2
+# Pulsar для Яндекс Станции Мини 2 · Legacy
+
+> Разработка порта Mini 2 продолжается в [Orbita](https://github.com/ste4ik/orbita). Этот репозиторий сохраняет историю и прежние [выпуски Pulsar](https://github.com/ste4ik/pulsar/releases).
+>
+> Переход выполняется вручную. Устанавливать промежуточную версию не требуется. Перед переходом сохраните резервную копию. [Инструкция по переходу и откату](https://github.com/ste4ik/orbita/blob/main/MIGRATION.md).
 
 Яндекс Станция Мини 2 (`yandex,station-mini2`) как локальный голосовой спутник и умная колонка для
 [Home Assistant](https://www.home-assistant.io/) — без облака Яндекса.
